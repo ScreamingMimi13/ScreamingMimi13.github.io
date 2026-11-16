@@ -778,6 +778,112 @@ function updateHurdleVisuals(dt) {
     h.mesh.rotation.z = h.tip * (h.w > 1 ? 0.45 : 1.35);
   }
 }
+// ============================================================
+//  Cluck — a little chicken that chases you around, flapping and
+//  squawking to put you off your run. Pure mischief: she never
+//  crashes you, she just will not leave you alone.
+// ============================================================
+const chicken = { group: null, x: -6, z: 0, y: 0, vx: 0, bob: 0, flap: 0, squawkCd: 3, parts: {} };
+const SQUAWKS = ['BAWK!', 'BUK BUK!', 'BA-GAWK!', 'CLUCK CLUCK!', 'BRAAAWK!'];
+
+function buildChicken() {
+  const g = new THREE.Group();
+  const mat = c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.65 });
+  const white = mat(0xfdfdfa), comb = mat(0xe2413c), beak = mat(0xf5a623), leg = mat(0xf0a33c);
+  // plump body + tail
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.34, 16, 14), white);
+  body.scale.set(1.25, 1, 1); body.position.y = 0.42; body.castShadow = true;
+  const tail = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.34, 8), white);
+  tail.position.set(-0.42, 0.56, 0); tail.rotation.z = 1.25; tail.castShadow = true;
+  // head, comb, wattle, beak, eyes
+  const neck = new THREE.Group(); neck.position.set(0.3, 0.62, 0); g.add(neck);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.2, 14, 12), white);
+  head.castShadow = true; neck.add(head);
+  const cb = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8, 0, TWO_PI, 0, Math.PI / 2), comb);
+  cb.scale.set(1.3, 1, 0.5); cb.position.y = 0.18; neck.add(cb);
+  const wat = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 8), comb);
+  wat.position.set(0.1, -0.15, 0); neck.add(wat);
+  const bk = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.2, 8), beak);
+  bk.rotation.z = -Math.PI / 2; bk.position.set(0.24, -0.01, 0); neck.add(bk);
+  for (const s of [1, -1]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 8), mat(0x1a1a1a));
+    eye.position.set(0.12, 0.06, s * 0.12); neck.add(eye);
+  }
+  // flapping wings
+  const wings = [];
+  for (const s of [1, -1]) {
+    const pivot = new THREE.Group();
+    pivot.position.set(0.02, 0.45, s * 0.3);
+    const w = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 10), white);
+    w.scale.set(1, 0.42, 0.5); w.position.z = s * 0.06; w.castShadow = true;
+    pivot.add(w); g.add(pivot); wings.push({ pivot, side: s });
+  }
+  // scurrying legs
+  const legs = [];
+  for (const s of [1, -1]) {
+    const pivot = new THREE.Group();
+    pivot.position.set(0.02, 0.26, s * 0.11);
+    const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.26, 7), leg);
+    shin.position.y = -0.13; pivot.add(shin);
+    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.04, 0.13), leg);
+    foot.position.set(0.04, -0.26, 0); pivot.add(foot);
+    g.add(pivot); legs.push({ pivot, side: s });
+  }
+  g.add(body, tail);
+  g.visible = false;
+  scene.add(g);
+  chicken.group = g;
+  chicken.parts = { neck, wings, legs };
+}
+
+function resetChicken() {
+  chicken.x = body.x + 2.6; chicken.z = 0; chicken.y = 0; chicken.vx = 0;
+  chicken.bob = 0; chicken.flap = 0; chicken.squawkCd = 3;
+  if (chicken.group) chicken.group.visible = false;
+}
+
+function updateChicken(dt) {
+  const g = chicken.group;
+  if (!g) return;
+  if (game.mode !== 'run') { g.visible = false; return; }
+  g.visible = true;
+
+  // She scampers along just AHEAD of you, right in your eyeline — the camera
+  // sits behind the gymnast, so anything trailing behind is off-screen.
+  // She bobs nearer and further so she keeps cutting across your view.
+  const wantX = body.x + 2.6 + Math.sin(powerTime * 0.9) * 1.1;
+  const dx = wantX - chicken.x;
+  // scurry hard when she's fallen behind, ease off when she's caught up
+  const chase = body.vx + clamp(dx * 3.2, -7, 9);
+  chicken.vx += (chase - chicken.vx) * (1 - Math.pow(0.0015, dt));
+  chicken.x += chicken.vx * dt;
+  // never let her drift behind the camera, or she vanishes
+  chicken.x = Math.max(chicken.x, body.x + 0.6);
+  // weave across the lanes to cut in front of you
+  chicken.z = lerp(chicken.z, body.z + Math.sin(powerTime * 1.7) * 1.7, 1 - Math.pow(0.08, dt));
+
+  // little hops, faster when she's sprinting
+  const speed = Math.abs(chicken.vx);
+  chicken.bob += dt * (6 + speed * 1.5);
+  chicken.y = Math.abs(Math.sin(chicken.bob)) * 0.13;
+  chicken.flap += dt * (7 + speed);
+
+  g.position.set(chicken.x, chicken.y, chicken.z);
+  g.rotation.y = Math.PI / 2;                       // face the way she's running
+  g.rotation.z = -0.12 * Math.sin(chicken.bob * 2); // waddle
+  const { neck, wings, legs } = chicken.parts;
+  neck.rotation.z = 0.22 * Math.sin(chicken.bob * 2);         // head bob-peck
+  for (const w of wings) w.pivot.rotation.x = w.side * (0.5 + 0.75 * Math.sin(chicken.flap));
+  for (const l of legs) l.pivot.rotation.x = Math.sin(chicken.bob * 2 + (l.side > 0 ? 0 : Math.PI)) * 0.9;
+
+  // squawk when she's right on top of you
+  chicken.squawkCd -= dt;
+  if (chicken.squawkCd <= 0 && Math.abs(chicken.x - body.x) < 4.5) {
+    chicken.squawkCd = 2.6 + Math.random() * 3.4;
+    showScore(SQUAWKS[Math.floor(Math.random() * SQUAWKS.length)], 'Ignore the chicken!');
+  }
+}
+
 let powerTime = 0;
 function updatePowerups(dt) {
   powerTime += dt;
@@ -1257,6 +1363,7 @@ function resetRun() {
   body.airTime = 0; body.wasAir = false; body.stumble = 0;
   body.slide = 0; body.slideMsg = 0; body.trampCd = 0;
   resetHurdles();
+  resetChicken();
   powerups.forEach(p => { p.taken = false; p.mesh.visible = true; });
   game.fx.turbo = 0; game.fx.spring = 0; game.fx.shield = 0;
   game.fx.turboStacks = 0; game.fx.springStacks = 0;
@@ -2128,6 +2235,7 @@ renderToolbar();
 game.unlocked = LEVELS.length;
 game.level = LEVELS.length - 1;
 buildLevel(game.level);
+buildChicken();
 updateLevelHud();
 el('resumeNote').innerHTML =
   `Starting on the final level: <b>Lv ${game.level + 1} · ${LEVELS[game.level].name}</b>` +
@@ -2149,6 +2257,7 @@ function loop(now) {
       physics(dt);
       updateFigure(dt);
       updateHurdleVisuals(dt);
+      updateChicken(dt);
       updatePowerups(dt);
       updateCamera(dt);
       renderer.render(scene, camera);
@@ -2198,7 +2307,15 @@ window.__fs = { body, game, segCount: () => segments.length, setFlip: v => { fli
   fx: () => ({ ...game.fx }), setLane: l => { body.lane = clamp(l, 0, 2); },
   jump: () => pressAction(), frames: () => __frames, lastErr: () => __lastErr,
   tick: (dt, n) => { for (let i = 0; i < (n || 1); i++) { physics(dt); updateHurdleVisuals(dt); } },
-  render: () => { ensureSized(); updateFigure(0.016); updateHurdleVisuals(0.016); updatePowerups(0.016); updateCamera(0.016); renderer.render(scene, camera); },
+  render: () => { ensureSized(); updateFigure(0.016); updateHurdleVisuals(0.016); updateChicken(0.016); updatePowerups(0.016); updateCamera(0.016); renderer.render(scene, camera); },
+  chicken: () => {
+    const p = new THREE.Vector3(chicken.x, chicken.y + 0.45, chicken.z).project(camera);
+    return { x: +chicken.x.toFixed(2), z: +chicken.z.toFixed(2), y: +chicken.y.toFixed(2),
+             vx: +chicken.vx.toFixed(2), aheadOfRunner: +(chicken.x - body.x).toFixed(2),
+             visible: !!(chicken.group && chicken.group.visible),
+             ndc: [+p.x.toFixed(2), +p.y.toFixed(2)],
+             onScreen: Math.abs(p.x) < 1 && Math.abs(p.y) < 1 && p.z < 1 };
+  },
   startLevel: i => startLevel(i), finishX: () => finishX, runSpeed: () => runSpeed,
   human: () => human ? { key: human.key, current: human.current, clips: human.clips, needsRun: human.needsRun, fit: human.fit, hasHair: !!human.hasHair, hairCount: (human.hairMeshes || []).length, hairstyle: shop.equipped.hairstyle, bow: shop.equipped.bow, faceY: +human.model.rotation.y.toFixed(2), primHidden: !primFig.visible } : null,
   loadCharacter: k => loadCharacter(k),
