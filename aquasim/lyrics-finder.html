@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lyric Lookup</title>
+<style>
+  :root {
+    --bg: #14111f; --panel: #1f1a33; --panel2: #2a2347; --text: #f1eefc;
+    --muted: #a59fc4; --accent: #ff6fb1; --accent2: #7c5cff;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: radial-gradient(1200px 600px at 20% -10%, #3a2a7a55, transparent), var(--bg);
+  }
+  .wrap { max-width: 760px; margin: 0 auto; padding: 28px 16px 60px; }
+  h1 { margin: 0 0 4px; font-size: 2rem; letter-spacing: .5px; }
+  h1 span { color: var(--accent); }
+  .sub { color: var(--muted); margin: 0 0 20px; }
+  form { display: flex; gap: 8px; }
+  input[type=search] {
+    flex: 1; padding: 14px 16px; font-size: 1.05rem; border-radius: 12px;
+    border: 2px solid var(--panel2); background: var(--panel); color: var(--text); outline: none;
+  }
+  input[type=search]:focus { border-color: var(--accent2); }
+  button.go {
+    padding: 0 22px; border: 0; border-radius: 12px; font-size: 1rem; font-weight: 600;
+    color: #fff; cursor: pointer; background: linear-gradient(135deg, var(--accent), var(--accent2));
+  }
+  .status { color: var(--muted); margin: 18px 2px; min-height: 1.2em; }
+  .results { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  .results li {
+    display: flex; align-items: center; gap: 12px; padding: 10px; border-radius: 12px;
+    background: var(--panel); cursor: pointer; border: 2px solid transparent;
+  }
+  .results li:hover, .results li:focus { border-color: var(--accent2); outline: none; }
+  .results img { width: 52px; height: 52px; border-radius: 8px; background: var(--panel2); flex: none; }
+  .results .t { font-weight: 600; }
+  .results .a { color: var(--muted); font-size: .9rem; }
+  .results .meta { min-width: 0; }
+  .results .meta div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card { background: var(--panel); border-radius: 16px; padding: 20px; margin-top: 8px; }
+  .card header { display: flex; gap: 14px; align-items: center; margin-bottom: 14px; }
+  .card header img { width: 84px; height: 84px; border-radius: 12px; background: var(--panel2); }
+  .card h2 { margin: 0; font-size: 1.4rem; }
+  .card .by { color: var(--accent); font-weight: 600; }
+  .card .alb { color: var(--muted); font-size: .9rem; }
+  pre.lyrics {
+    white-space: pre-wrap; word-wrap: break-word; font: inherit; line-height: 1.7;
+    margin: 0; padding-top: 14px; border-top: 1px solid var(--panel2);
+  }
+  .back { background: none; border: 0; color: var(--muted); cursor: pointer; font-size: .95rem; padding: 0 0 10px; }
+  .back:hover { color: var(--text); }
+  a { color: var(--accent); }
+  .player { margin: 14px 0; padding: 14px; background: var(--panel2); border-radius: 12px; }
+  .player audio { width: 100%; height: 40px; cursor: pointer; margin-bottom: 12px; }
+  .player p { margin: 0 0 10px; font-size: .85rem; color: var(--muted); }
+  .streams { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .streams a { padding: 10px; border-radius: 8px; background: var(--accent2); color: #fff; text-decoration: none;
+    text-align: center; font-size: .85rem; font-weight: 500; cursor: pointer; border: 0; transition: opacity .2s; }
+  .streams a:hover { opacity: 0.9; }
+  .foot { margin-top: 30px; color: var(--muted); font-size: .8rem; text-align: center; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Lyric <span>Lookup</span></h1>
+  <p class="sub">Search any song, from any era or musical. Pick a result to see the artist and lyrics.</p>
+
+  <form id="form">
+    <input id="q" type="search" placeholder='Try "Bad Blood" or "Defying Gravity"' autocomplete="off" autofocus>
+    <button class="go" type="submit">Search</button>
+  </form>
+
+  <div class="status" id="status"></div>
+  <ul class="results" id="results"></ul>
+  <div id="view"></div>
+
+  <p class="foot">Song info from the iTunes Search API. Preview clips are curated by Apple Music and may start at different points in each song. Lyrics fetched live from LRCLIB and lyrics.ovh; they belong to their respective rights holders.</p>
+</div>
+
+<script>
+(function () {
+  const form = document.getElementById('form');
+  const qEl = document.getElementById('q');
+  const statusEl = document.getElementById('status');
+  const resultsEl = document.getElementById('results');
+  const viewEl = document.getElementById('view');
+  let lastResults = [];
+  let token = 0;
+
+  function setStatus(msg) { statusEl.textContent = msg; }
+
+  async function fetchJSON(url, ms = 9000) {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), ms);
+    try {
+      const r = await fetch(url, { signal: ctl.signal });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return await r.json();
+    } finally { clearTimeout(timer); }
+  }
+
+  function cleanTitle(t) {
+    return t.replace(/\s*[\(\[][^\)\]]*(feat|ft|with|from|taylor's version|remaster|live|deluxe)[^\)\]]*[\)\]]/gi, '')
+            .replace(/\s*-\s*(remaster|live|single|from).*$/i, '').trim();
+  }
+
+  async function search(term) {
+    const my = ++token;
+    viewEl.textContent = '';
+    resultsEl.textContent = '';
+    setStatus('Searching...');
+    try {
+      const data = await fetchJSON('https://itunes.apple.com/search?media=music&entity=song&limit=50&term=' + encodeURIComponent(term));
+      if (my !== token) return;
+      const seen = new Set();
+      lastResults = data.results.filter(r => {
+        const k = (cleanTitle(r.trackName) + '|' + r.artistName).toLowerCase();
+        if (seen.has(k)) return false;
+        seen.add(k); return true;
+      }).slice(0, 20);
+      if (!lastResults.length) { setStatus('No songs found. Check the spelling or try adding the artist.'); return; }
+      setStatus('Pick the song you meant:');
+      renderResults();
+    } catch (e) {
+      if (my === token) setStatus('Search failed. Check your connection and try again.');
+    }
+  }
+
+  function renderResults() {
+    resultsEl.textContent = '';
+    lastResults.forEach((r, i) => {
+      const li = document.createElement('li');
+      li.tabIndex = 0;
+      const img = document.createElement('img');
+      img.src = (r.artworkUrl100 || '').replace('100x100', '120x120');
+      img.alt = '';
+      const meta = document.createElement('div'); meta.className = 'meta';
+      const t = document.createElement('div'); t.className = 't'; t.textContent = r.trackName;
+      const a = document.createElement('div'); a.className = 'a';
+      a.textContent = r.artistName + ' · ' + r.collectionName + (r.releaseDate ? ' (' + r.releaseDate.slice(0, 4) + ')' : '');
+      meta.append(t, a); li.append(img, meta);
+      const open = () => showSong(r);
+      li.addEventListener('click', open);
+      li.addEventListener('keydown', e => { if (e.key === 'Enter') open(); });
+      resultsEl.appendChild(li);
+    });
+  }
+
+  async function getLyrics(artist, title) {
+    const clean = cleanTitle(title);
+    const primaryArtist = artist.split(/\s*(?:&|,| feat\.? | ft\.? | and )\s*/i)[0];
+    // 1) LRCLIB exact match
+    try {
+      const d = await fetchJSON('https://lrclib.net/api/get?artist_name=' + encodeURIComponent(primaryArtist) +
+        '&track_name=' + encodeURIComponent(clean));
+      if (d && d.plainLyrics) return d.plainLyrics;
+    } catch (e) {}
+    // 2) LRCLIB fuzzy search
+    try {
+      const list = await fetchJSON('https://lrclib.net/api/search?q=' + encodeURIComponent(primaryArtist + ' ' + clean));
+      const hit = list.find(x => x.plainLyrics && !x.instrumental);
+      if (hit) return hit.plainLyrics;
+    } catch (e) {}
+    // 3) lyrics.ovh
+    try {
+      const d = await fetchJSON('https://api.lyrics.ovh/v1/' + encodeURIComponent(primaryArtist) + '/' + encodeURIComponent(clean), 12000);
+      if (d && d.lyrics) return d.lyrics.trim();
+    } catch (e) {}
+    return null;
+  }
+
+  async function showSong(r) {
+    const my = ++token;
+    resultsEl.textContent = '';
+    setStatus('');
+    viewEl.textContent = '';
+
+    const card = document.createElement('div'); card.className = 'card';
+    const back = document.createElement('button'); back.className = 'back'; back.textContent = '← Back to results';
+    back.addEventListener('click', () => { token++; viewEl.textContent = ''; setStatus('Pick the song you meant:'); renderResults(); });
+
+    const header = document.createElement('header');
+    const img = document.createElement('img'); img.alt = ''; img.src = (r.artworkUrl100 || '').replace('100x100', '300x300');
+    const info = document.createElement('div');
+    const h2 = document.createElement('h2'); h2.textContent = r.trackName;
+    const by = document.createElement('div'); by.className = 'by'; by.textContent = r.artistName;
+    const alb = document.createElement('div'); alb.className = 'alb';
+    alb.textContent = r.collectionName + (r.releaseDate ? ' · ' + r.releaseDate.slice(0, 4) : '') + (r.primaryGenreName ? ' · ' + r.primaryGenreName : '');
+    info.append(h2, by, alb); header.append(img, info);
+
+    const body = document.createElement('pre'); body.className = 'lyrics'; body.textContent = 'Finding lyrics...';
+    card.append(back, header);
+
+    if (r.previewUrl) {
+      const player = document.createElement('div'); player.className = 'player';
+      const p = document.createElement('p'); p.textContent = '30-second preview:';
+      const audio = document.createElement('audio'); audio.controls = true; audio.src = r.previewUrl;
+      player.append(p, audio);
+
+      const p2 = document.createElement('p'); p2.textContent = 'Stream full song:';
+      const streams = document.createElement('div'); streams.className = 'streams';
+
+      const sq = encodeURIComponent(r.artistName + ' ' + r.trackName);
+      const links = [
+        ['Spotify', 'https://open.spotify.com/search/' + sq],
+        ['Apple Music', 'https://music.apple.com/search?term=' + sq],
+        ['YouTube Music', 'https://music.youtube.com/search?q=' + sq],
+        ['Amazon Music', 'https://www.amazon.com/s?k=' + sq]
+      ];
+
+      links.forEach(([name, url]) => {
+        const a = document.createElement('a');
+        a.textContent = name;
+        a.href = url;
+        a.target = '_blank';
+        a.rel = 'noopener';
+        streams.appendChild(a);
+      });
+
+      player.append(p2, streams); card.appendChild(player);
+    }
+
+    card.appendChild(body); viewEl.appendChild(card);
+
+    const lyrics = await getLyrics(r.artistName, r.trackName);
+    if (my !== token) return;
+    if (lyrics) {
+      body.textContent = lyrics;
+    } else {
+      body.textContent = '';
+      body.append('Sorry, no lyrics were found for this one. ');
+      const a = document.createElement('a');
+      a.href = 'https://www.google.com/search?q=' + encodeURIComponent(r.artistName + ' ' + r.trackName + ' lyrics');
+      a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'Search the web for them.';
+      body.appendChild(a);
+    }
+    card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  form.addEventListener('submit', e => {
+    e.preventDefault();
+    const term = qEl.value.trim();
+    if (term) search(term);
+  });
+})();
+</script>
+</body>
+</html>
